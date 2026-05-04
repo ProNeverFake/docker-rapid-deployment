@@ -1,67 +1,52 @@
-# Use Ubuntu 22.04 as the base image
-FROM ubuntu:22.04
+# Legacy alias of the main Dockerfile structure.
+ARG BASE_IMAGE=ubuntu:22.04
+FROM ${BASE_IMAGE}
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-# Switch apt sources to the Tsinghua University mirror first
+ARG INSTALL_NVIM_LAZYVIM=false
+ARG INSTALL_SSH=false
+ARG INSTALL_CONDA=false
+ARG INSTALL_NET_DIAG=false
+ARG INSTALL_NVM_NODE_CODEX=false
+
 RUN cp /etc/apt/sources.list /etc/apt/sources.list.bak && \
-    sed -i 's/http:\/\/archive.ubuntu.com/http:\/\/mirrors.tuna.tsinghua.edu.cn/g' /etc/apt/sources.list && \
-    sed -i 's/http:\/\/security.ubuntu.com/http:\/\/mirrors.tuna.tsinghua.edu.cn/g' /etc/apt/sources.list
+    sed -i 's#http://archive.ubuntu.com#http://mirrors.tuna.tsinghua.edu.cn#g' /etc/apt/sources.list && \
+    sed -i 's#http://security.ubuntu.com#http://mirrors.tuna.tsinghua.edu.cn#g' /etc/apt/sources.list
 
-# Update apt package indexes and upgrade base packages
-RUN apt-get update && apt-get upgrade -y
+RUN mkdir -p /root/.pip && \
+    printf '%s\n' '[global]' 'index-url = https://pypi.tuna.tsinghua.edu.cn/simple' > /root/.pip/pip.conf
 
-# Configure pip to use the Tsinghua University mirror
-RUN mkdir -p ~/.pip && \
-    echo "[global]" > ~/.pip/pip.conf && \
-    echo "index-url = https://pypi.tuna.tsinghua.edu.cn/simple" >> ~/.pip/pip.conf
-
-# Install required packages and command-line tools
-RUN apt-get install -y \
+RUN apt-get update && apt-get upgrade -y && \
+    apt-get install -y \
+    ca-certificates \
     curl \
     vim \
     git \
-    openssh-server \
     tmux \
-    net-tools \
     btop \
+    rclone \
     wget \
     jq \
     software-properties-common \
     lrzsz \
     dpkg \
-    python3-pip
+    python3-pip \
+    bzip2
 
-# Configure SSH to allow root login with an empty password
-RUN mkdir -p /var/run/sshd && \
-    passwd -d root && \
-    sed -i 's/#PermitRootLogin prohibit-password/PermitRootLogin yes/' /etc/ssh/sshd_config && \
-    sed -i 's/#PasswordAuthentication yes/PasswordAuthentication yes/' /etc/ssh/sshd_config && \
-    sed -i 's/#PermitEmptyPasswords no/PermitEmptyPasswords yes/' /etc/ssh/sshd_config
-
-# Install nvitop into the system Python environment
 RUN python3 -m pip install --no-cache-dir nvitop
 
-# Download and install the latest Neovim deb package
-RUN NVIM_RELEASE_URL=$(curl -fsSL https://api.github.com/repos/neovim/neovim-releases/releases/latest | jq -r '.assets[] | select(.name == "nvim-linux-x86_64.deb") | .browser_download_url') && \
-    test -n "$NVIM_RELEASE_URL" && \
-    curl -fsSL "$NVIM_RELEASE_URL" -o /tmp/nvim-linux-x86_64.deb && \
-    apt-get install -y /tmp/nvim-linux-x86_64.deb && \
-    nvim --version | head -n 1 && \
-    rm -f /tmp/nvim-linux-x86_64.deb
+COPY install/*.sh /opt/install/
+RUN chmod +x /opt/install/*.sh
 
-# Install the LazyVim starter configuration
-RUN git clone https://github.com/LazyVim/starter ~/.config/nvim && \
-    rm -rf ~/.config/nvim/.git
+RUN if [ "${INSTALL_NVIM_LAZYVIM}" = "true" ]; then /opt/install/install-nvim-lazyvim.sh; fi
+RUN if [ "${INSTALL_SSH}" = "true" ]; then /opt/install/install-ssh.sh; fi
+RUN if [ "${INSTALL_CONDA}" = "true" ]; then /opt/install/install-conda.sh; fi
+RUN if [ "${INSTALL_NET_DIAG}" = "true" ]; then /opt/install/install-net-diag.sh; fi
+RUN if [ "${INSTALL_NVM_NODE_CODEX}" = "true" ]; then /opt/install/install-nvm-node-codex.sh; fi
 
-# Install the lazy.nvim plugin manager
-RUN mkdir -p /root/.local/share/nvim/lazy && \
-    git clone --filter=blob:none --branch=stable https://github.com/folke/lazy.nvim.git /root/.local/share/nvim/lazy/lazy.nvim
+ENV PATH="/opt/conda/bin:${PATH}"
 
-# Clean apt caches to reduce image size
 RUN apt-get clean && rm -rf /var/lib/apt/lists/*
 
-EXPOSE 22
-
-# Start the SSH daemon in the foreground by default
-CMD [ "/usr/sbin/sshd", "-D" ]
+CMD [ "bash" ]
